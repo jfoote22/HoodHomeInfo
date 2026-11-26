@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, CircleMarker, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import { DivIcon, LatLngBounds, type Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { DashboardTheme, FONT_FAMILIES } from './theme';
@@ -13,6 +13,8 @@ const UNION_WA: [number, number] = [47.3583, -123.0953]; // Alderbrook / Great B
 // z-index 400-700, so every overlay below uses OVERLAY_Z to stay on top of the tiles.
 const HOOD_CANAL_BOUNDS = new LatLngBounds([47.1, -123.45], [48.3, -122.2]);
 const OVERLAY_Z = 1000;
+/** How many of the newest sightings get a numbered pin and a row in "Latest sightings". */
+const LATEST_COUNT = 5;
 
 const SPECIES_LABEL: Record<SightingSpecies, string> = {
   orca: 'Orca',
@@ -23,13 +25,9 @@ const SPECIES_LABEL: Record<SightingSpecies, string> = {
   other: 'Whale',
 };
 
-/** Fades a pin across the 5-day window so age reads as depth rather than a cliff at day 3. */
+/** The window is two days: today's pins are full strength, yesterday's step back. */
 function ageAlpha(hoursAgo: number): number {
-  if (hoursAgo <= 24) return 1;
-  if (hoursAgo <= 48) return 0.78;
-  if (hoursAgo <= 72) return 0.62;
-  if (hoursAgo <= 96) return 0.5;
-  return 0.4;
+  return hoursAgo <= 24 ? 1 : 0.7;
 }
 
 function speciesColor(species: SightingSpecies, theme: DashboardTheme): string {
@@ -39,8 +37,8 @@ function speciesColor(species: SightingSpecies, theme: DashboardTheme): string {
 }
 
 function pingIcon(color: string, isLight: boolean, hoursAgo: number, recent: boolean, rank?: number) {
-  // Older reports fade; anything from the last 24h keeps the pulsing ring. The three newest
-  // sightings carry a numbered tag matching the "Latest sightings" box.
+  // Older reports fade; anything from the last 24h keeps the pulsing ring. The LATEST_COUNT
+  // newest sightings carry a numbered tag matching the "Latest sightings" box.
   const alpha = rank ? 1 : ageAlpha(hoursAgo);
   const size = recent ? 34 : 26;
   const dot = recent ? 12 : 9;
@@ -106,8 +104,8 @@ export default function MarineMapPanel({ theme }: { theme: DashboardTheme }) {
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
     : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 
-  // Three newest sightings, numbered 1-3 both in the box and on their map pins.
-  const latest = useMemo(() => [...sightings].sort((a, b) => a.hoursAgo - b.hoursAgo).slice(0, 3), [sightings]);
+  // Newest sightings, numbered 1-5 both in the box and on their map pins.
+  const latest = useMemo(() => [...sightings].sort((a, b) => a.hoursAgo - b.hoursAgo).slice(0, LATEST_COUNT), [sightings]);
   const rankById = useMemo(() => new Map(latest.map((s, i) => [s.id, i + 1])), [latest]);
 
   // Legend only lists species actually on the map right now (max 3 chips).
@@ -120,9 +118,12 @@ export default function MarineMapPanel({ theme }: { theme: DashboardTheme }) {
   // Groups and reports answer different questions — how many animal groups are out there, and
   // how much was actually seen and called in. A day when one pod is tracked 55 times should
   // not read the same as a day with one lone report, so show both when they differ.
+  const noneInWindow = !isPlaceholder && sightings.length === 0;
   const liveLabel = isPlaceholder
     ? 'EXAMPLE · no live feed'
-    : last24h > 0
+    : noneInWindow
+      ? `LIVE · none in ${windowDays} days`
+      : last24h > 0
       ? reports24h > last24h
         ? `LIVE · ${last24h} group${last24h === 1 ? '' : 's'} · ${reports24h} reports · 24h`
         : `LIVE · ${last24h} sighting${last24h === 1 ? '' : 's'} · 24h`
@@ -162,27 +163,9 @@ export default function MarineMapPanel({ theme }: { theme: DashboardTheme }) {
           <Popup>Union, WA</Popup>
         </Marker>
 
-        {/* Trails first: a small dot at each of a group's earlier reported positions. No line
-            joins them — reports are observer-tapped positions, and a straight connector cut
-            across land and read as a swim path the data doesn't support. Vector layers live in
-            Leaflet's overlayPane (z-index 400) and markers in markerPane (600), so the labelled
-            pins always sit on top. */}
-        {sightings.flatMap((s: GeoSighting) =>
-          s.trail.map((p, i) => (
-            <CircleMarker
-              key={`d-${s.id}-${i}`}
-              center={[p.lat, p.lng]}
-              radius={2.5}
-              pathOptions={{
-                stroke: false,
-                fillColor: speciesColor(s.species, theme),
-                fillOpacity: 0.5 * ageAlpha(p.hoursAgo),
-                interactive: false,
-              }}
-            />
-          )),
-        )}
-
+        {/* One pin per animal group at its latest position. The API still returns each group's
+            earlier positions as `trail`, but they are not drawn: on the TV they read as a cloud
+            of old dots (removed 2026-11-26). The pin's "N reports" still says it was tracked. */}
         {sightings.map((s: GeoSighting) => (
           <Marker
             key={s.id}
@@ -295,6 +278,32 @@ export default function MarineMapPanel({ theme }: { theme: DashboardTheme }) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Quiet spell: say so where the list would be, so an empty map doesn't read as broken. */}
+      {noneInWindow && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 96,
+            left: 30,
+            width: 300,
+            background: `rgba(${theme.map.chromeRgb},.62)`,
+            border: '1px solid rgba(255,255,255,.1)',
+            backdropFilter: 'blur(8px)',
+            borderRadius: 14,
+            padding: '10px 14px 12px',
+            pointerEvents: 'none',
+            zIndex: OVERLAY_Z,
+          }}
+        >
+          <div style={{ fontFamily: FONT_FAMILIES.mono, fontSize: 10, letterSpacing: '.16em', color: theme.map.chromeEyebrow, textTransform: 'uppercase' }}>
+            Latest sightings
+          </div>
+          <div style={{ fontSize: 14, color: theme.map.chromeNote, marginTop: 6 }}>
+            No whale sightings reported in the last {windowDays} days.
+          </div>
         </div>
       )}
 

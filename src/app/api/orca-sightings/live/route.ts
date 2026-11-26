@@ -19,9 +19,10 @@ const BBOX = { minLat: 47.0, maxLat: 48.8, minLng: -123.7, maxLng: -122.1 };
 // the newest 40 reports and kept whatever time span they happened to cover — and since daily
 // volume swings from 2 reports to 55, that silently shrank a "7 day" map to a single busy
 // day and dropped every quieter species with it. A fixed window is predictable instead.
-const MAX_AGE_HOURS = 24 * 5;
-// Purely a guard against an anomalous feed flooding the DOM, not a display limit: a normal
-// 5-day window lands near 120 reports.
+// Two days (cut from five on 2026-11-26): older positions crowded the TV map with dots.
+const MAX_AGE_HOURS = 24 * 2;
+// Purely a guard against an anomalous feed flooding the DOM, not a display limit: even a busy
+// 2-day window lands well under 120 reports.
 const MAX_REPORTS = 300;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 

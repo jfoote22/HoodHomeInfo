@@ -56,7 +56,7 @@ const PLACEHOLDER: GeoSighting[] = [
 ];
 
 export function useOrcaSightings(): SightingsState {
-  const [state, setState] = useState<SightingsState>({ sightings: [], last24h: 0, reports24h: 0, windowDays: 5, isPlaceholder: true, loading: true, fetchedAt: null });
+  const [state, setState] = useState<SightingsState>({ sightings: [], last24h: 0, reports24h: 0, windowDays: 2, isPlaceholder: true, loading: true, fetchedAt: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -88,8 +88,15 @@ export function useOrcaSightings(): SightingsState {
             : [],
         }));
 
-        if (parsed.length === 0) {
-          setState({ sightings: PLACEHOLDER, last24h: 0, reports24h: 0, windowDays: Number(data.windowDays) || 5, isPlaceholder: true, loading: false, fetchedAt: data.fetchedAt || null });
+        // A healthy feed with nothing in the window is a real answer, not a failure: show an
+        // empty map rather than example pins, which on a 2-day window would otherwise put a
+        // made-up "J-Pod Orca" on the TV after any two quiet days. Example pins remain only
+        // for when the feed itself is unavailable (labelled "EXAMPLE · no live feed").
+        const feedFailed = !res.ok || Boolean(data.error);
+        if (parsed.length === 0 && !feedFailed) {
+          setState({ sightings: [], last24h: 0, reports24h: 0, windowDays: Number(data.windowDays) || 2, isPlaceholder: false, loading: false, fetchedAt: data.fetchedAt || null });
+        } else if (parsed.length === 0) {
+          setState({ sightings: PLACEHOLDER, last24h: 0, reports24h: 0, windowDays: Number(data.windowDays) || 2, isPlaceholder: true, loading: false, fetchedAt: data.fetchedAt || null });
         } else {
           const groups24h = parsed.filter((s) => s.hoursAgo <= 24).length;
           setState({
@@ -99,7 +106,7 @@ export function useOrcaSightings(): SightingsState {
             reports24h:
               Number(data.reports24h) ||
               parsed.filter((s) => s.hoursAgo <= 24).reduce((n, s) => n + s.reports, 0),
-            windowDays: Number(data.windowDays) || 5,
+            windowDays: Number(data.windowDays) || 2,
             isPlaceholder: false,
             loading: false,
             fetchedAt: data.fetchedAt || null,
